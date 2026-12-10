@@ -305,6 +305,17 @@ test("workflow: a manual run polls for the full budget by default", () => {
   assert.match(yml, /minutes:\r?\n\s+description: [^\n]+\r?\n\s+type: string\r?\n\s+default: "345"/);
 });
 
+test("P3: its check ids are parsed and completed from a finished run", () => {
+  assert.equal(parseCorrelation(id("P3")).kind, "P3");
+  const out = d({ checks: [chk("P3", { status: "in_progress", conclusion: null })], runs: runs([`7:${H}:${M1}`, 55]) });
+  assert.deepEqual(out, { action: "complete", runId: 55 });
+});
+test("P3: every pair the handler records is known to the poller", () => {
+  const { PAIRS } = require(path.join(__dirname, "..", "trusted-repository-boundary", "policy.js"));
+  assert.deepEqual(PAIRS.map((p) => p.pair), ["P0", "P1", "P2", "P3"]);
+  for (const { pair } of PAIRS) assert.equal(parseCorrelation(id(pair))?.kind, pair);
+});
+
 (async () => {
   let failed = 0;
   for (const [name, fn] of tests) {

@@ -21,7 +21,7 @@ const MAX_FAILED_CYCLES = 20;
 // Only these messages, all written by this file, are printed. Any other error shows its class name: a parser error
 // can quote part of a private API response, and this log is public.
 const SAFE_REASON = /^(?:GitHub API HTTP \d{3}|installation token HTTP \d{3}|no installation token returned|pull request listing is malformed|too many (?:open pull requests|check runs) to list completely)$/;
-const CORRELATION = /^(?:v13:(P0|P1|P2|T\.[0-9a-f]{16}|R\.[0-9a-f]{16}|X|I)|(v11)):pr:([1-9][0-9]*):head:([0-9a-f]{40}):merge:([0-9a-f]{40})$/;
+const CORRELATION = /^(?:v13:(P0|P1|P2|P3|T\.[0-9a-f]{16}|R\.[0-9a-f]{16}|X|I)|(v11)):pr:([1-9][0-9]*):head:([0-9a-f]{40}):merge:([0-9a-f]{40})$/;
 const RUN_TITLE = /^trusted-boundary-pr-([1-9][0-9]*)-head-([0-9a-f]{40})-merge-([0-9a-f]{40})$/;
 const oid = /^[0-9a-f]{40}$/;
 
@@ -32,7 +32,7 @@ function parseCorrelation(externalId) {
 }
 
 function awaitsWorkflow(kind) {
-  return kind === "P0" || kind === "P1" || kind === "P2" || kind.startsWith("T.");
+  return kind === "P0" || kind === "P1" || kind === "P2" || kind === "P3" || kind.startsWith("T.");
 }
 
 // Pure decision for one pull request. Returns { action: "none" | "wait" | "evaluate" | "complete", runId? }.

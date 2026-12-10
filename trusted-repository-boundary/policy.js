@@ -48,6 +48,9 @@ const G1_RUNNER = identity("e0e39c99e3f81b57d61070be3df94425884a9f06", 309349, "
 // Runner v2.2 (transition runner), recorded as the distinct pair P2. P1 stays recorded so that it remains a recovery target (rollback).
 // The release build replaces this single line with the exact identity of the approved runner. While it is null, P2 does not exist.
 const G1_RUNNER_2 = identity("cf947599f9f71008d517a3dfa566ecf2d74b0c21", 309903, "68be8a904eb4ba009eef012cf44dee3bd377a3ffaf6851a66e8bf62c3fc55565");
+// Runner with one approved lockfile and the working build:web script, recorded as the distinct pair P3. P2 stays recorded as a recovery target.
+// The release build replaces this single line with the exact identity of the approved runner. While it is null, P3 does not exist.
+const G1_RUNNER_3 = identity("3b4c8f7ad4c0dcb91422abb6cdf06eceff391db6", 309796, "dfdc793f9fd79516fba77edf075bccbab1bd02e7426c4191da0ee41a38a35201");
 
 const GENERATIONS = Object.freeze({
   G0: Object.freeze({ id: "G0", paths: "documentation", content: "all" }),
@@ -58,6 +61,7 @@ const PAIRS = Object.freeze([
   Object.freeze({ pair: "P0", generation: "G0", workflow: APPROVED_WORKFLOW, runner: G0_RUNNER }),
   ...(G1_RUNNER === null ? [] : [Object.freeze({ pair: "P1", generation: "G1", workflow: APPROVED_WORKFLOW, runner: G1_RUNNER })]),
   ...(G1_RUNNER_2 === null ? [] : [Object.freeze({ pair: "P2", generation: "G1", workflow: APPROVED_WORKFLOW, runner: G1_RUNNER_2 })]),
+  ...(G1_RUNNER_3 === null ? [] : [Object.freeze({ pair: "P3", generation: "G1", workflow: APPROVED_WORKFLOW, runner: G1_RUNNER_3 })]),
 ]);
 
 // Two pairs with the same runner would make generation selection ambiguous.
@@ -66,6 +70,9 @@ if (G1_RUNNER !== null && (G1_RUNNER.oid === G0_RUNNER.oid || G1_RUNNER.sha256 =
 }
 if (G1_RUNNER_2 !== null && (G1_RUNNER === null || [G0_RUNNER, G1_RUNNER].some((other) => G1_RUNNER_2.oid === other.oid || G1_RUNNER_2.sha256 === other.sha256))) {
   throw new Error("P2 must pin a runner distinct from the P0 and P1 runners, and P1 must be pinned");
+}
+if (G1_RUNNER_3 !== null && (G1_RUNNER_2 === null || [G0_RUNNER, G1_RUNNER, G1_RUNNER_2].some((other) => G1_RUNNER_3.oid === other.oid || G1_RUNNER_3.sha256 === other.sha256))) {
+  throw new Error("P3 must pin a runner distinct from the P0, P1 and P2 runners, and P2 must be pinned");
 }
 
 function sameIdentity(expected, oid, size, sha256) {

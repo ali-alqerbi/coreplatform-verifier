@@ -156,6 +156,7 @@ async function installationToken(settings) {
 //   v13:P0:pr:N:head:H:merge:M          normal change keeping pair P0 (G0)
 //   v13:P1:pr:N:head:H:merge:M          normal change keeping pair P1 (G1)
 //   v13:P2:pr:N:head:H:merge:M          normal change keeping pair P2 (G1)
+//   v13:P3:pr:N:head:H:merge:M          normal change keeping pair P3 (G1)
 //   v13:T.DIGEST:pr:N:head:H:merge:M    P0 -> P1 under one transition authorisation
 //   v13:R.DIGEST:pr:N:head:H:merge:M    recovery to a recorded pair, no dispatch
 //   v13:X:pr:N:head:H:merge:M           rejected before dispatch
@@ -166,7 +167,7 @@ function correlationId(kind, prNumber, headSha, mergeSha) {
   return `v13:${kind}:pr:${prNumber}:head:${headSha}:merge:${mergeSha}`;
 }
 
-const CORRELATION = /^(?:v13:(P0|P1|P2|T\.[0-9a-f]{16}|R\.[0-9a-f]{16}|X|I)|(v11)):pr:([1-9][0-9]*):head:([0-9a-f]{40}):merge:([0-9a-f]{40})$/;
+const CORRELATION = /^(?:v13:(P0|P1|P2|P3|T\.[0-9a-f]{16}|R\.[0-9a-f]{16}|X|I)|(v11)):pr:([1-9][0-9]*):head:([0-9a-f]{40}):merge:([0-9a-f]{40})$/;
 
 function parseCorrelation(externalId) {
   const match = CORRELATION.exec(externalId ?? "");
@@ -180,7 +181,7 @@ function parseCorrelation(externalId) {
 }
 
 function awaitsWorkflow(kind) {
-  return kind === "P0" || kind === "P1" || kind === "P2" || kind.startsWith("T.");
+  return kind === "P0" || kind === "P1" || kind === "P2" || kind === "P3" || kind.startsWith("T.");
 }
 
 async function createCheck(owner, repo, sha, externalId, token) {
