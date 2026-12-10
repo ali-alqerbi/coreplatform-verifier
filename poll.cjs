@@ -16,6 +16,11 @@ const MAX_PR_PAGES = 3;
 const MAX_CHECK_PAGES = 10;
 const REJECTED_BACKOFF_MS = 15 * 60 * 1000;
 const RETRY_CAP_MS = 60 * 60 * 1000;
+// This many unhealthy cycles in a row (10 minutes at the default interval) fails the run, so GitHub sends a failure notice.
+const MAX_FAILED_CYCLES = 20;
+// Only these messages, all written by this file, are printed. Any other error shows its class name: a parser error
+// can quote part of a private API response, and this log is public.
+const SAFE_REASON = /^(?:GitHub API HTTP \d{3}|installation token HTTP \d{3}|no installation token returned|pull request listing is malformed|too many (?:open pull requests|check runs) to list completely)$/;
 const CORRELATION = /^(?:v13:(P0|P1|P2|T\.[0-9a-f]{16}|R\.[0-9a-f]{16}|X|I)|(v11)):pr:([1-9][0-9]*):head:([0-9a-f]{40}):merge:([0-9a-f]{40})$/;
 const RUN_TITLE = /^trusted-boundary-pr-([1-9][0-9]*)-head-([0-9a-f]{40})-merge-([0-9a-f]{40})$/;
 const oid = /^[0-9a-f]{40}$/;
@@ -164,6 +169,8 @@ async function runCycle({ api, send, target, appId, now = Date.now(), force = fa
         ? eventFor("workflow_run", target, listed, verdict.runId)
         : eventFor("pull_request", target, listed);
       const result = await send(event, payload);
+      // No response or a server error means this pull request was not evaluated.
+      if (!result || result.status === 0 || result.status >= 500) stats.errors += 1;
       // The handler refused this pull request (for example it is not mergeable yet). Do not ask again for a while.
       if (result && result.status >= 400 && result.status < 500) { stats.rejected += 1; lastSent.set(key, now + REJECTED_BACKOFF_MS - COOLDOWN_MS); }
     } catch {
@@ -211,6 +218,34 @@ function budgetSeconds(env) {
   return Math.min(minutes, 350) * 60;
 }
 
+function safeReason(error) {
+  return SAFE_REASON.test(error?.message ?? "") ? error.message : String(error?.name ?? "Error");
+}
+
+// Runs cycles until the time budget ends. Resolves to false (the run must fail) after too many unhealthy cycles in a
+// row, or if no cycle was healthy. A cycle is unhealthy if it threw or any pull request could not be processed.
+// A forced re-evaluation stays requested until one cycle has completed healthily.
+async function pollLoop({ cycle, force, budgetMs, pollMs, clock = Date.now, wait = sleep, log = console.log }) {
+  const started = clock();
+  let count = 0, healthy = 0, failedInARow = 0, forcePending = force;
+  while (clock() - started < budgetMs) {
+    count += 1;
+    let ok = false;
+    try {
+      const stats = await cycle({ force: forcePending });
+      log(`cycle ${count}: ${JSON.stringify(stats)}`);
+      ok = stats.errors === 0;
+    } catch (error) {
+      log(`cycle ${count}: failed (${safeReason(error)})`);
+    }
+    if (ok) { healthy += 1; failedInARow = 0; forcePending = false; } else failedInARow += 1;
+    if (failedInARow >= MAX_FAILED_CYCLES) { log(`poller stopping: ${failedInARow} unhealthy cycles in a row`); return false; }
+    await wait(pollMs);
+  }
+  log(`poller finished its time budget (${healthy} of ${count} cycles healthy)`);
+  return healthy > 0;
+}
+
 function required(name) {
   const value = process.env[name];
   if (typeof value !== "string" || value.length === 0) throw new Error(`missing ${name}`);
@@ -238,25 +273,16 @@ async function main() {
   const handler = require("./trusted-repository-boundary/index.js");
   const send = makeSender(handler, secret);
   const lastSent = new Map();
-  const started = Date.now();
-  let cycle = 0;
   console.log(`poller started (dry_run=${dryRun}, force=${force}, poll=${pollMs / 1000}s)`);
-  while (Date.now() - started < budgetMs) {
-    cycle += 1;
-    try {
-      const token = await installationToken(appId, installationId, privateKey);
-      // Runtime values are not masked by Actions unless asked: mask the token in case anything ever prints it.
-      console.log(`::add-mask::${token}`);
-      const stats = await runCycle({ api: makeApi(token), send, target, appId: Number(appId), force: force && cycle === 1, dryRun, lastSent });
-      console.log(`cycle ${cycle}: ${JSON.stringify(stats)}`);
-    } catch (error) {
-      console.log(`cycle ${cycle}: failed (${error?.message ?? "error"})`);
-    }
-    await sleep(pollMs);
-  }
-  console.log("poller finished its time budget");
+  const cycle = async ({ force: forceNow }) => {
+    const token = await installationToken(appId, installationId, privateKey);
+    // Runtime values are not masked by Actions unless asked: mask the token in case anything ever prints it.
+    console.log(`::add-mask::${token}`);
+    return runCycle({ api: makeApi(token), send, target, appId: Number(appId), force: forceNow, dryRun, lastSent });
+  };
+  if (!(await pollLoop({ cycle, force, budgetMs, pollMs }))) process.exitCode = 1;
 }
 
-module.exports = { decide, runCycle, makeSender, parseCorrelation, budgetSeconds };
+module.exports = { decide, runCycle, makeSender, parseCorrelation, budgetSeconds, pollLoop, safeReason };
 
 if (require.main === module) main().catch((error) => { console.log(`fatal: ${error?.message ?? "error"}`); process.exit(1); });

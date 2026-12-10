@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       force:
-        description: "Re-evaluate failed checks once, on the first cycle"
+        description: "Re-evaluate failed checks once"
         type: boolean
         default: false
       dry_run:
@@ -18,13 +18,13 @@ on:
       minutes:
         description: "How long to poll, in minutes (1 to 345)"
         type: string
-        default: "10"
+        default: "345"
 
 permissions: {}
 
 # Scheduled runs queue behind each other (one running, at most one pending) so polling hands over without overlap.
 # A manual dry run is read-only and uses its own group, so it never waits for, or interrupts, the live poller.
-# A manual LIVE run (dry_run unticked) replaces the running poller: set minutes to 345 or accept a gap until the next hourly start.
+# A manual LIVE run (dry_run unticked) replaces the running poller: keep minutes at 345, or accept a gap until the next hourly start.
 concurrency:
   group: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && 'coreplatform-verifier-dry' || 'coreplatform-verifier' }}
   cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' && !inputs.dry_run }}

@@ -46,3 +46,11 @@ run G33 "manual dry_run input ignored" "format('{0}', inputs.dry_run) ||" "'true
 run G34 "arithmetic back in an expression" "inputs.minutes || '345'" "inputs.minutes * 60 || '345'"
 FILE=poll.cjs
 run G35 "runtime cap removed" 'return Math.min(minutes, 350) * 60;' 'return minutes * 60;'
+run G36 "failing run reports success" 'return healthy > 0;' 'return true;'
+run G37 "never stops on repeated failure" 'if (failedInARow >= MAX_FAILED_CYCLES) {' 'if (false) {'
+run G38 "failure streak not reset" 'healthy += 1; failedInARow = 0;' 'healthy += 1;'
+run G39 "server errors ignored" 'result.status === 0 || result.status >= 500) stats.errors += 1;' 'false) stats.errors += 1;'
+run G40 "force lost on a failed first cycle" 'cycle({ force: forcePending });' 'cycle({ force: forcePending && count === 1 });'
+run G41 "raw error message logged" 'return SAFE_REASON.test(error?.message ?? "") ? error.message : String(error?.name ?? "Error");' 'return error?.message;'
+FILE=.github/workflows/verifier.yml
+run G42 "manual runs short by default" 'default: "345"' 'default: "10"'

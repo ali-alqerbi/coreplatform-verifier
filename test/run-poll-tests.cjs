@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
 const path = require("node:path");
 const fs = require("node:fs");
-const { decide, runCycle, makeSender, parseCorrelation, budgetSeconds } = require(path.join(__dirname, "..", "poll.cjs"));
+const { decide, runCycle, makeSender, parseCorrelation, budgetSeconds, pollLoop, safeReason } = require(path.join(__dirname, "..", "poll.cjs"));
 
 const H = "a".repeat(40), M1 = "b".repeat(40), M2 = "c".repeat(40), APP = 5006219, NOW = Date.parse("2026-12-10T12:00:00Z");
 const id = (kind, pr = 7, head = H, merge = M1) => `v13:${kind}:pr:${pr}:head:${head}:merge:${merge}`;
@@ -249,6 +249,60 @@ test("sender: the unchanged handler authenticates a signed event and does not an
     const wf = await send("workflow_run", { action: "completed", workflow_run: { id: 99 }, repository: { full_name: "o/r" }, installation: { id: 42 } });
     assert.ok(![401, 400, 403, 0].includes(wf.status), `unexpected workflow_run status ${wf.status}`);
   } finally { global.fetch = realFetch; }
+});
+
+// ---- pollLoop: a broken poller must not report success ----
+function loop(outcomes, { force = false, cycles = outcomes.length } = {}) {
+  let t = 0, i = 0;
+  const seen = [], lines = [];
+  const cycle = async ({ force: f }) => {
+    seen.push(f);
+    const o = outcomes[Math.min(i++, outcomes.length - 1)];
+    if (o instanceof Error) throw o;
+    return { errors: o };
+  };
+  return pollLoop({ cycle, force, budgetMs: cycles, pollMs: 1, clock: () => t, wait: async () => { t += 1; }, log: (l) => lines.push(l) })
+    .then((ok) => ({ ok, seen, lines }));
+}
+
+test("loop: healthy cycles end successfully", async () => {
+  assert.equal((await loop([0, 0, 0])).ok, true);
+});
+test("loop: a run with no healthy cycle fails, whether cycles throw or report errors", async () => {
+  assert.equal((await loop([new Error("x"), new Error("x")])).ok, false);
+  assert.equal((await loop([1, 1])).ok, false);
+});
+test("loop: twenty unhealthy cycles in a row stop the run early", async () => {
+  const r = await loop([0, new Error("x")], { cycles: 100 });
+  assert.equal(r.ok, false);
+  assert.equal(r.seen.length, 21);
+});
+test("loop: nineteen in a row followed by a healthy one carries on", async () => {
+  const r = await loop([...Array(19).fill(1), 0, ...Array(19).fill(1), 0]);
+  assert.equal(r.ok, true);
+  assert.equal(r.seen.length, 40);
+});
+test("loop: force stays requested until one cycle is healthy, then stops", async () => {
+  assert.deepEqual((await loop([new Error("x"), 1, 0, 0], { force: true })).seen, [true, true, true, false]);
+  assert.deepEqual((await loop([0, 0])).seen, [false, false]);
+});
+test("loop: only this poller's own error messages reach the log", async () => {
+  for (const m of ["GitHub API HTTP 502", "installation token HTTP 401", "no installation token returned", "too many check runs to list completely"]) assert.equal(safeReason(new Error(m)), m);
+  const leak = new SyntaxError('Unexpected token < in "private-branch-name"');
+  assert.equal(safeReason(leak), "SyntaxError");
+  assert.equal(safeReason(new Error("GitHub API HTTP 502 private-branch-name")), "Error");
+  const r = await loop([leak]);
+  assert.ok(!r.lines.join(" ").includes("private-branch-name"));
+});
+test("runCycle: no response or a server error from the handler counts as an error", async () => {
+  for (const [status, errors] of [[0, 1], [500, 1], [503, 1], [200, 0], [202, 0], [422, 0]]) {
+    const stats = await runCycle({ api: stubApi().api, send: async () => ({ status }), target, appId: APP, now: NOW });
+    assert.equal(stats.errors, errors, String(status));
+  }
+});
+test("workflow: a manual run polls for the full budget by default", () => {
+  const yml = fs.readFileSync(path.join(__dirname, "..", ".github", "workflows", "verifier.yml"), "utf8");
+  assert.match(yml, /minutes:\r?\n\s+description: [^\n]+\r?\n\s+type: string\r?\n\s+default: "345"/);
 });
 
 (async () => {
