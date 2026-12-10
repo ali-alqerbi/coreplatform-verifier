@@ -1,0 +1,61 @@
+name: CorePlatform trusted verifier
+
+# Polls the CorePlatform repository and runs the reviewed verifier handler. Never triggered by pull requests,
+# so nothing from any pull request can run here or read the environment secret.
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Re-evaluate failed checks once, on the first cycle"
+        type: boolean
+        default: false
+      dry_run:
+        description: "Read-only: list what would be evaluated, send nothing"
+        type: boolean
+        default: true
+      minutes:
+        description: "How long to poll, in minutes (1 to 345)"
+        type: string
+        default: "10"
+
+permissions: {}
+
+# Scheduled runs queue behind each other (one running, at most one pending) so polling hands over without overlap.
+# A manual dry run is read-only and uses its own group, so it never waits for, or interrupts, the live poller.
+# A manual LIVE run (dry_run unticked) replaces the running poller: set minutes to 345 or accept a gap until the next hourly start.
+concurrency:
+  group: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && 'coreplatform-verifier-dry' || 'coreplatform-verifier' }}
+  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' && !inputs.dry_run }}
+
+jobs:
+  poll:
+    runs-on: ubuntu-24.04
+    environment: verifier
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      # actions/setup-node v4.4.0, pinned to its full commit SHA (resolved from the actions/setup-node repository tags).
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "22"
+      - name: Poll
+        env:
+          APP_ID: ${{ vars.APP_ID }}
+          APP_INSTALLATION_ID: ${{ vars.APP_INSTALLATION_ID }}
+          APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
+          TARGET_OWNER: ali-alqerbi
+          TARGET_REPOSITORY: CorePlatform
+          # A secret, not a variable: Actions prints a step's env block in the (public) log, and masks only secrets.
+          # The authorisation names a pull request and commit, so it must never be shown.
+          CPTV_RECOVERY_AUTHORISATION: ${{ secrets.CPTV_RECOVERY_AUTHORISATION }}
+          FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force || 'false' }}
+          # Read-only unless explicitly made live: a scheduled run is live only when the environment variable LIVE is exactly 'true';
+          # a manual run is live only when dry_run is unticked. (format() keeps a false value from falling through the || idiom.)
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.dry_run) || format('{0}', vars.LIVE != 'true') }}
+          MAX_RUNTIME_SECONDS: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.minutes * 60) || '20700' }}
+          POLL_SECONDS: "30"
+        run: node poll.cjs
