@@ -193,16 +193,19 @@ test("cycle: exactly 300 open pull requests is accepted, 301 is refused", async 
   await assert.rejects(runCycle({ api: make(301), send: async () => ({}), target, appId: APP, now: NOW }), /too many open pull requests/);
 });
 test("budget: non-numeric, empty and tiny values throw; large values are capped", () => {
-  for (const bad of ["NaN", "abc", "", "0", "59"]) assert.throws(() => budgetSeconds({ MAX_RUNTIME_SECONDS: bad }), /at least 60/, bad);
+  for (const bad of ["NaN", "abc", "", " ", "0", "0.5", "-3"]) assert.throws(() => budgetSeconds({ MAX_RUNTIME_MINUTES: bad }), /at least 1/, JSON.stringify(bad));
   assert.equal(budgetSeconds({}), 20700);
-  assert.equal(budgetSeconds({ MAX_RUNTIME_SECONDS: "999999" }), 21000);
-  assert.equal(budgetSeconds({ MAX_RUNTIME_SECONDS: "600" }), 600);
+  assert.equal(budgetSeconds({ MAX_RUNTIME_MINUTES: "999999" }), 21000);
+  assert.equal(budgetSeconds({ MAX_RUNTIME_MINUTES: "10" }), 600);
 });
 test("workflow: triggers, permissions, secret handling and concurrency are as designed", () => {
   const y = fs.readFileSync(path.join(__dirname, "..", ".github", "workflows", "verifier.yml"), "utf8");
   assert.match(y, /^on:\n  schedule:\n(.*\n)*?  workflow_dispatch:/m);
   assert.ok(!/pull_request|push:|workflow_run|issue_comment/.test(y.replace(/#.*$/gm, "")), "no event that carries foreign content");
   assert.match(y, /^permissions: \{\}$/m);
+  // Actions expressions support only comparison, logical and function operators: arithmetic made the first push invalid.
+  for (const m of y.replace(/#.*$/gm, "").matchAll(/${{([sS]*?)}}/g)) assert.ok(!/[*+/]/.test(m[1].replace(/'[^']*'/g, "''")), `unsupported operator in expression: ${m[1].trim()}`);
+  assert.ok(y.includes("MAX_RUNTIME_MINUTES: ${{ github.event_name == 'workflow_dispatch' && inputs.minutes || '345' }}"));
   assert.match(y, /CPTV_RECOVERY_AUTHORISATION: \$\{\{ secrets\.CPTV_RECOVERY_AUTHORISATION \}\}/);
   assert.ok(!/vars\.CPTV/.test(y), "the authorisation must not be a variable (public logs)");
   assert.match(y, /APP_PRIVATE_KEY: \$\{\{ secrets\.APP_PRIVATE_KEY \}\}/);

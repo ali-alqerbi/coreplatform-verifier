@@ -202,12 +202,13 @@ async function installationToken(appId, installationId, privateKey, fetchImpl = 
   return data.token;
 }
 
-// Seconds to poll. Throws on a missing, non-numeric or non-positive value so a typo cannot silently turn into a no-op run.
+// Seconds to poll, from MAX_RUNTIME_MINUTES (Actions expressions cannot multiply). Throws on a missing, non-numeric or
+// non-positive value so a typo cannot silently turn into a no-op run; capped at 350 minutes, inside the job's 355-minute timeout.
 function budgetSeconds(env) {
-  const raw = env.MAX_RUNTIME_SECONDS ?? "20700";
-  const value = Number(raw);
-  if (!Number.isFinite(value) || value < 60) throw new Error("MAX_RUNTIME_SECONDS must be a number of at least 60");
-  return Math.min(value, 21_000);
+  const raw = env.MAX_RUNTIME_MINUTES ?? "345";
+  const minutes = Number(raw);
+  if (typeof raw !== "string" || raw.trim() === "" || !Number.isFinite(minutes) || minutes < 1) throw new Error("MAX_RUNTIME_MINUTES must be a number of at least 1");
+  return Math.min(minutes, 350) * 60;
 }
 
 function required(name) {

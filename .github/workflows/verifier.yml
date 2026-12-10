@@ -56,6 +56,7 @@ jobs:
           # Read-only unless explicitly made live: a scheduled run is live only when the environment variable LIVE is exactly 'true';
           # a manual run is live only when dry_run is unticked. (format() keeps a false value from falling through the || idiom.)
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.dry_run) || format('{0}', vars.LIVE != 'true') }}
-          MAX_RUNTIME_SECONDS: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.minutes * 60) || '20700' }}
+          # Actions expressions have no arithmetic: poll.cjs converts minutes to seconds and validates the value.
+          MAX_RUNTIME_MINUTES: ${{ github.event_name == 'workflow_dispatch' && inputs.minutes || '345' }}
           POLL_SECONDS: "30"
         run: node poll.cjs

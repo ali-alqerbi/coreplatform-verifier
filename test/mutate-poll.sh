@@ -30,7 +30,7 @@ run G18 "cancelled retry backoff removed" 'const wait = Math.min(COOLDOWN_MS * 2
 run G19 "cancelled retry cap removed" 'Math.min(COOLDOWN_MS * 2 ** attempts, RETRY_CAP_MS)' 'COOLDOWN_MS * 2 ** attempts'
 run G20 "check runs read from one page only" 'if (page >= MAX_CHECK_PAGES) throw new Error("too many check runs to list completely");' 'break;'
 run G21 "4xx answer does not back off" 'if (result && result.status >= 400 && result.status < 500) {' 'if (false) {'
-run G22 "runtime budget unchecked" 'if (!Number.isFinite(value) || value < 60) throw' 'if (false) throw'
+run G22 "runtime budget unchecked" 'minutes < 1) throw' 'false) throw'
 run G23 "unknown conclusions treated as final" 'if (latest.run.conclusion !== "failure") {' 'if (latest.run.conclusion === "cancelled") {'
 run G24 "queued status treated as completed" 'run.status !== "completed");' 'run.status === "in_progress");'
 run G25 "exactly 300 pull requests refused" 'if (Array.isArray(next) && next.length > 0) throw' 'if (true) throw'
@@ -43,3 +43,6 @@ run G30 "permissions widened" 'permissions: {}' 'permissions: write-all'
 run G31 "setup-node unpinned" 'setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020' 'setup-node@v4'
 run G32 "scheduled runs live by default" "vars.LIVE != 'true'" "vars.LIVE == 'true'"
 run G33 "manual dry_run input ignored" "format('{0}', inputs.dry_run) ||" "'true' ||"
+run G34 "arithmetic back in an expression" "inputs.minutes || '345'" "inputs.minutes * 60 || '345'"
+FILE=poll.cjs
+run G35 "runtime cap removed" 'return Math.min(minutes, 350) * 60;' 'return minutes * 60;'
