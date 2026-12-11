@@ -316,6 +316,66 @@ test("P3: every pair the handler records is known to the poller", () => {
   for (const { pair } of PAIRS) assert.equal(parseCorrelation(id(pair))?.kind, pair);
 });
 
+// A handler that keeps failing, polled every 30 seconds as in production. checksFor(minute) gives the check runs.
+async function persistent({ status = () => 503, checksFor = () => [], minutes = 30, force = false, prsFor = () => [pr()] }) {
+  const lastSent = new Map(), failures = new Map(), sent = [];
+  for (let t = 0; t <= minutes * 60; t += 30) {
+    const now = NOW + t * 1000;
+    const stub = stubApi({ prs: prsFor(t / 60), checks: { [H]: checksFor(t / 60) } });
+    const stats = await runCycle({ api: stub.api, target, appId: APP, now, lastSent, failures, force, send: async () => { sent.push(t / 60); const s = status(t / 60); if (s === "throw") throw new Error("x"); return { status: s }; } });
+    if (stats.stuck > 0) return { stuckAt: t / 60, sent };
+  }
+  return { stuckAt: null, sent };
+}
+test("persistent failure: detected although the cycles between retries look healthy", async () => {
+  for (const status of [0, 500, 503, "throw"]) {
+    const r = await persistent({ status: () => status });
+    assert.equal(r.stuckAt, 10, String(status));
+    assert.equal(r.sent.length, 6);
+  }
+});
+test("persistent failure: detected when each attempt leaves a cancelled check and retries back off", async () => {
+  const done = [];
+  const checksFor = () => done.map((minute) => chk("I", { conclusion: "cancelled", completed: new Date(NOW + minute * 60_000).toISOString() }));
+  const r = await persistent({ status: (minute) => { done.push(minute); return 503; }, checksFor });
+  assert.ok(r.stuckAt !== null && r.stuckAt <= 15, String(r.stuckAt));
+  assert.equal(r.sent.length, 3);
+});
+test("persistent failure: forced resends do not trip it before ten minutes", async () => {
+  assert.equal((await persistent({ force: true })).stuckAt, 10);
+});
+test("persistent failure: two failures far apart are not enough, the third is", async () => {
+  const failures = new Map();
+  const at = async (minute) => (await runCycle({ api: stubApi().api, send: async () => ({ status: 503 }), target, appId: APP, now: NOW + minute * 60_000, failures })).stuck;
+  assert.equal(await at(0), 0);
+  assert.equal(await at(11), 0);
+  assert.equal(await at(22), 1);
+});
+test("persistent failure: a refused workflow start (502) is reported at once, other server errors are not", async () => {
+  const at = async (status) => (await runCycle({ api: stubApi().api, send: async () => ({ status }), target, appId: APP, now: NOW })).stuck;
+  assert.equal(await at(502), 1);
+  for (const status of [0, 500, 503]) assert.equal(await at(status), 0, String(status));
+});
+test("persistent failure: a success or a refusal in between starts the count again", async () => {
+  for (const good of [202, 422]) {
+    const r = await persistent({ status: (minute) => (minute === 8 ? good : 503), minutes: good === 422 ? 28 : 16 });
+    assert.equal(r.stuckAt, null, String(good));
+  }
+});
+test("persistent failure: a closed or updated pull request is forgotten", async () => {
+  const failures = new Map();
+  const run = (prs) => runCycle({ api: stubApi({ prs }).api, send: async () => ({ status: 503 }), target, appId: APP, now: NOW, failures });
+  await run([pr()]); assert.equal(failures.size, 1);
+  await run([]); assert.equal(failures.size, 0);
+});
+test("loop: a pull request that keeps failing fails the run at once, without printing details", async () => {
+  const lines = [];
+  let calls = 0;
+  const ok = await pollLoop({ cycle: async () => { calls += 1; return { errors: calls === 2 ? 1 : 0, stuck: calls === 2 ? 1 : 0 }; }, force: false, budgetMs: 10_000, pollMs: 0, wait: async () => {}, clock: () => calls * 100, log: (l) => lines.push(l) });
+  assert.equal(ok, false); assert.equal(calls, 2);
+  assert.ok(lines.at(-1).includes("keeps failing"));
+});
+
 (async () => {
   let failed = 0;
   for (const [name, fn] of tests) {
