@@ -351,6 +351,11 @@ test("persistent failure: two failures far apart are not enough, the third is", 
   assert.equal(await at(11), 0);
   assert.equal(await at(22), 1);
 });
+test("persistent failure: a refused workflow start (502) is reported at once, other server errors are not", async () => {
+  const at = async (status) => (await runCycle({ api: stubApi().api, send: async () => ({ status }), target, appId: APP, now: NOW })).stuck;
+  assert.equal(await at(502), 1);
+  for (const status of [0, 500, 503]) assert.equal(await at(status), 0, String(status));
+});
 test("persistent failure: a success or a refusal in between starts the count again", async () => {
   for (const good of [202, 422]) {
     const r = await persistent({ status: (minute) => (minute === 8 ? good : 503), minutes: good === 422 ? 28 : 16 });

@@ -184,7 +184,9 @@ async function runCycle({ api, send, target, appId, now = Date.now(), force = fa
         const failure = failures.get(subject) ?? { count: 0, since: now };
         failure.count += 1;
         failures.set(subject, failure);
-        if (failure.count >= MAX_FAILED_SENDS && now - failure.since >= FAILING_MS) stats.stuck += 1;
+        // The handler answers 502 only when GitHub refused to start the gate workflow. It then records a final failure for the
+        // merge commit, so there is no retry to count: report it at once.
+        if (result?.status === 502 || (failure.count >= MAX_FAILED_SENDS && now - failure.since >= FAILING_MS)) stats.stuck += 1;
       } else failures.delete(subject);
       // The handler refused this pull request (for example it is not mergeable yet). Do not ask again for a while.
       if (result && result.status >= 400 && result.status < 500) { stats.rejected += 1; lastSent.set(key, now + REJECTED_BACKOFF_MS - COOLDOWN_MS); }
