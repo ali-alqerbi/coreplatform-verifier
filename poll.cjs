@@ -18,6 +18,10 @@ const REJECTED_BACKOFF_MS = 15 * 60 * 1000;
 const RETRY_CAP_MS = 60 * 60 * 1000;
 // This many unhealthy cycles in a row (10 minutes at the default interval) fails the run, so GitHub sends a failure notice.
 const MAX_FAILED_CYCLES = 20;
+// A pull request whose events have failed at least this many times in a row, over at least this long, also fails the
+// run. Cycles between retries send nothing and look healthy, so they cannot be what detects it.
+const MAX_FAILED_SENDS = 3;
+const FAILING_MS = 10 * 60 * 1000;
 // Only these messages, all written by this file, are printed. Any other error shows its class name: a parser error
 // can quote part of a private API response, and this log is public.
 const SAFE_REASON = /^(?:GitHub API HTTP \d{3}|installation token HTTP \d{3}|no installation token returned|pull request listing is malformed|too many (?:open pull requests|check runs) to list completely)$/;
@@ -147,11 +151,14 @@ function eventFor(kind, target, pr, runId) {
 }
 
 // One polling cycle. `send(event, payload)` delivers a signed event to the handler and resolves to { status }.
-async function runCycle({ api, send, target, appId, now = Date.now(), force = false, dryRun = false, lastSent = new Map() }) {
-  const stats = { open: 0, evaluate: 0, complete: 0, wait: 0, none: 0, skipped: 0, rejected: 0, errors: 0 };
+async function runCycle({ api, send, target, appId, now = Date.now(), force = false, dryRun = false, lastSent = new Map(), failures = new Map() }) {
+  const stats = { open: 0, evaluate: 0, complete: 0, wait: 0, none: 0, skipped: 0, rejected: 0, errors: 0, stuck: 0 };
   const prs = await listOpenPullRequests(api, target.owner, target.repo);
   stats.open = prs.length;
   const runs = await completedRuns(api, target.owner, target.repo);
+  // Forget pull requests that have closed or moved to a new head.
+  const current = new Set(prs.map((pr) => `${pr.number}:${pr.head.sha}`));
+  for (const key of failures.keys()) if (!current.has(key)) failures.delete(key);
   for (const listed of prs) {
     try {
       const checks = await ownChecks(api, target.owner, target.repo, listed.head.sha, appId);
@@ -168,9 +175,17 @@ async function runCycle({ api, send, target, appId, now = Date.now(), force = fa
       const { event, payload } = verdict.action === "complete"
         ? eventFor("workflow_run", target, listed, verdict.runId)
         : eventFor("pull_request", target, listed);
-      const result = await send(event, payload);
+      let result = null;
+      try { result = await send(event, payload); } catch { /* counted below like any other failed send */ }
       // No response or a server error means this pull request was not evaluated.
-      if (!result || result.status === 0 || result.status >= 500) stats.errors += 1;
+      const subject = `${listed.number}:${listed.head.sha}`;
+      if (!result || result.status === 0 || result.status >= 500) {
+        stats.errors += 1;
+        const failure = failures.get(subject) ?? { count: 0, since: now };
+        failure.count += 1;
+        failures.set(subject, failure);
+        if (failure.count >= MAX_FAILED_SENDS && now - failure.since >= FAILING_MS) stats.stuck += 1;
+      } else failures.delete(subject);
       // The handler refused this pull request (for example it is not mergeable yet). Do not ask again for a while.
       if (result && result.status >= 400 && result.status < 500) { stats.rejected += 1; lastSent.set(key, now + REJECTED_BACKOFF_MS - COOLDOWN_MS); }
     } catch {
@@ -223,21 +238,24 @@ function safeReason(error) {
 }
 
 // Runs cycles until the time budget ends. Resolves to false (the run must fail) after too many unhealthy cycles in a
-// row, or if no cycle was healthy. A cycle is unhealthy if it threw or any pull request could not be processed.
+// row, as soon as one pull request keeps failing (stats.stuck), or if no cycle was healthy. A cycle is unhealthy if it
+// threw or any pull request could not be processed.
 // A forced re-evaluation stays requested until one cycle has completed healthily.
 async function pollLoop({ cycle, force, budgetMs, pollMs, clock = Date.now, wait = sleep, log = console.log }) {
   const started = clock();
   let count = 0, healthy = 0, failedInARow = 0, forcePending = force;
   while (clock() - started < budgetMs) {
     count += 1;
-    let ok = false;
+    let ok = false, stuck = false;
     try {
       const stats = await cycle({ force: forcePending });
       log(`cycle ${count}: ${JSON.stringify(stats)}`);
       ok = stats.errors === 0;
+      stuck = stats.stuck > 0;
     } catch (error) {
       log(`cycle ${count}: failed (${safeReason(error)})`);
     }
+    if (stuck) { log("poller stopping: a pull request keeps failing to be processed"); return false; }
     if (ok) { healthy += 1; failedInARow = 0; forcePending = false; } else failedInARow += 1;
     if (failedInARow >= MAX_FAILED_CYCLES) { log(`poller stopping: ${failedInARow} unhealthy cycles in a row`); return false; }
     await wait(pollMs);
@@ -273,12 +291,13 @@ async function main() {
   const handler = require("./trusted-repository-boundary/index.js");
   const send = makeSender(handler, secret);
   const lastSent = new Map();
+  const failures = new Map();
   console.log(`poller started (dry_run=${dryRun}, force=${force}, poll=${pollMs / 1000}s)`);
   const cycle = async ({ force: forceNow }) => {
     const token = await installationToken(appId, installationId, privateKey);
     // Runtime values are not masked by Actions unless asked: mask the token in case anything ever prints it.
     console.log(`::add-mask::${token}`);
-    return runCycle({ api: makeApi(token), send, target, appId: Number(appId), force: forceNow, dryRun, lastSent });
+    return runCycle({ api: makeApi(token), send, target, appId: Number(appId), force: forceNow, dryRun, lastSent, failures });
   };
   if (!(await pollLoop({ cycle, force, budgetMs, pollMs }))) process.exitCode = 1;
 }

@@ -49,8 +49,15 @@ run G35 "runtime cap removed" 'return Math.min(minutes, 350) * 60;' 'return minu
 run G36 "failing run reports success" 'return healthy > 0;' 'return true;'
 run G37 "never stops on repeated failure" 'if (failedInARow >= MAX_FAILED_CYCLES) {' 'if (false) {'
 run G38 "failure streak not reset" 'healthy += 1; failedInARow = 0;' 'healthy += 1;'
-run G39 "server errors ignored" 'result.status === 0 || result.status >= 500) stats.errors += 1;' 'false) stats.errors += 1;'
+run G39 "server errors ignored" 'if (!result || result.status === 0 || result.status >= 500) {' 'if (!result) {'
 run G40 "force lost on a failed first cycle" 'cycle({ force: forcePending });' 'cycle({ force: forcePending && count === 1 });'
 run G41 "raw error message logged" 'return SAFE_REASON.test(error?.message ?? "") ? error.message : String(error?.name ?? "Error");' 'return error?.message;'
 FILE=.github/workflows/verifier.yml
 run G42 "manual runs short by default" 'default: "345"' 'default: "10"'
+FILE=poll.cjs
+run G43 "stuck pull request never reported" 'now - failure.since >= FAILING_MS) stats.stuck += 1;' 'false) stats.stuck += 1;'
+run G44 "one failed send is enough" 'failure.count >= MAX_FAILED_SENDS &&' 'true &&'
+run G45 "ten minute floor removed" '&& now - failure.since >= FAILING_MS' ''
+run G46 "success does not reset the count" '} else failures.delete(subject);' '}'
+run G47 "loop ignores a stuck pull request" 'stuck = stats.stuck > 0;' 'stuck = false;'
+run G48 "closed pull requests kept" 'if (!current.has(key)) failures.delete(key);' 'if (false) failures.delete(key);'
