@@ -312,7 +312,7 @@ test("P3: its check ids are parsed and completed from a finished run", () => {
 });
 test("P3: every pair the handler records is known to the poller", () => {
   const { PAIRS } = require(path.join(__dirname, "..", "trusted-repository-boundary", "policy.js"));
-  assert.deepEqual(PAIRS.map((p) => p.pair), ["P0", "P1", "P2", "P3"]);
+  assert.deepEqual(PAIRS.map((p) => p.pair), ["P0", "P1", "P2", "P3", "P4"]);
   for (const { pair } of PAIRS) assert.equal(parseCorrelation(id(pair))?.kind, pair);
 });
 
@@ -374,6 +374,12 @@ test("loop: a pull request that keeps failing fails the run at once, without pri
   const ok = await pollLoop({ cycle: async () => { calls += 1; return { errors: calls === 2 ? 1 : 0, stuck: calls === 2 ? 1 : 0 }; }, force: false, budgetMs: 10_000, pollMs: 0, wait: async () => {}, clock: () => calls * 100, log: (l) => lines.push(l) });
   assert.equal(ok, false); assert.equal(calls, 2);
   assert.ok(lines.at(-1).includes("keeps failing"));
+});
+
+test("P4: its check ids are parsed and completed from a finished run", () => {
+  assert.equal(parseCorrelation(id("P4")).kind, "P4");
+  const out = d({ checks: [chk("P4", { status: "in_progress", conclusion: null })], runs: runs([`7:${H}:${M1}`, 55]) });
+  assert.deepEqual(out, { action: "complete", runId: 55 });
 });
 
 (async () => {
